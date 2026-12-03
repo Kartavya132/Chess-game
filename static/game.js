@@ -7,6 +7,8 @@
   const connection = document.getElementById('connection');
   const drawButton = document.getElementById('claim-draw');
   const dialog = document.getElementById('promotion-dialog');
+  const activeControls = document.getElementById('active-controls');
+  const finishedControls = document.getElementById('finished-controls');
   const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
   const glyphs = {p:'\u265F', n:'\u265E', b:'\u265D', r:'\u265C', q:'\u265B', k:'\u265A', P:'\u2659', N:'\u2658', B:'\u2657', R:'\u2656', Q:'\u2655', K:'\u2654'};
   let state = game.state;
@@ -52,8 +54,17 @@
       squareButton.className = `board-square ${isLight ? 'square-light' : 'square-dark'}`;
       squareButton.setAttribute('aria-label', `${square}${piece ? ` ${piece}` : ' empty'}`);
       if (piece) {
-        squareButton.textContent = glyphs[piece];
+        const pieceElement = document.createElement('span');
+        pieceElement.className = 'piece';
+        pieceElement.textContent = glyphs[piece];
+        squareButton.appendChild(pieceElement);
         squareButton.classList.add(piece === piece.toUpperCase() ? 'white-piece' : 'black-piece');
+      }
+      if ((myColor === 'white' ? rank === 1 : rank === 8) || (myColor === 'white' ? file === 'a' : file === 'h')) {
+        const coordinate = document.createElement('span');
+        coordinate.className = 'coordinate';
+        coordinate.textContent = (myColor === 'white' ? rank === 1 : rank === 8) ? file : rank;
+        squareButton.appendChild(coordinate);
       }
       if (square === selected) squareButton.classList.add('selected-square');
       if (legalDestinations.includes(square)) squareButton.classList.add('legal-square');
@@ -77,6 +88,8 @@
 
   function renderStatus() {
     if (drawButton) drawButton.disabled = !state.can_claim_draw;
+    activeControls.hidden = state.status !== 'active';
+    if (finishedControls) finishedControls.hidden = state.status === 'active';
     if (state.status === 'finished') {
       const outcome = state.result === '1/2-1/2' ? 'Draw' : (state.result === '1-0' ? 'White wins' : 'Black wins');
       showMessage(outcome, `Game complete · ${state.result}`);
@@ -119,7 +132,9 @@
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'The move could not be played.');
       state = payload; connection.textContent = 'Live';
-    } catch (error) { showMessage('Move not played', error.message); }
+    } catch (error) {
+      pending = false; render(); showMessage('Move not played', error.message); return;
+    }
     pending = false; render();
   }
 
@@ -128,7 +143,11 @@
     try {
       const response = await fetch(endpoint, {credentials: 'same-origin', cache: 'no-store'});
       if (!response.ok) return;
-      state = await response.json(); connection.textContent = 'Live'; render();
+      const next = await response.json();
+      connection.textContent = 'Live';
+      if (next.fen !== state.fen || next.status !== state.status || next.moves.length !== state.moves.length) {
+        state = next; selected = null; legalMoves = []; dialog.hidden = true; render();
+      }
     } catch { connection.textContent = 'Reconnecting'; }
   }
 

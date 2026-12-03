@@ -387,7 +387,12 @@ def dashboard():
         )
         .fetchall()
     )
-    return render_template("dashboard.html", games=games, challenges=challenges)
+    sent_challenges = db().execute(
+        "SELECT c.id, u.username AS opponent FROM challenges c JOIN users u ON u.id=c.challenged_id "
+        "WHERE c.challenger_id=? AND c.status='pending' ORDER BY c.created_at DESC",
+        (user["id"],),
+    ).fetchall()
+    return render_template("dashboard.html", games=games, challenges=challenges, sent_challenges=sent_challenges)
 
 
 @app.route("/players")
@@ -433,18 +438,24 @@ def challenge(player_id):
         )
         db().commit()
         flash("Challenge sent — good luck!", "success")
-    return redirect(request.referrer or url_for("players"))
+    return redirect(url_for("dashboard"))
 
 
 @app.post("/quick-play")
 @login_required
 def quick_play():
     user = current_user()
+    color = request.form.get("color", "white")
+    if color not in {"white", "black"}:
+        abort(400)
+    white_id, black_id = (user["id"], bot_id()) if color == "white" else (bot_id(), user["id"])
     now = utcnow()
     game = db().execute(
         "INSERT INTO games(white_id,black_id,current_fen,created_at,updated_at) VALUES(?,?,?,?,?)",
-        (user["id"], bot_id(), chess.STARTING_FEN, now, now),
+        (white_id, black_id, chess.STARTING_FEN, now, now),
     )
+    if color == "black":
+        play_bot_turn(game.lastrowid)
     db().commit()
     return redirect(url_for("game", game_id=game.lastrowid))
 
@@ -472,6 +483,11 @@ def respond_challenge(challenge_id, action):
         db().commit()
         flash("Challenge declined.", "success")
         return redirect(url_for("dashboard"))
+    db().execute("BEGIN IMMEDIATE")
+    pending = db().execute("SELECT status FROM challenges WHERE id=?", (challenge_id,)).fetchone()
+    if not pending or pending["status"] != "pending":
+        db().rollback()
+        abort(409)
     now = utcnow()
     # Challenger always gets white, making color assignment transparent and deterministic.
     cursor = db().execute(
@@ -522,18 +538,23 @@ def legal_moves_api(game_id):
 
 
 def submit_move(game_id, user_id, uci):
+    db().execute("BEGIN IMMEDIATE")
     record = game_for_user(game_id, user_id)
     if not record or record["status"] != "active":
+        db().rollback()
         return None, "This game is no longer active."
     board = board_for_game(game_id)
     correct_player = record["white_id"] if board.turn == chess.WHITE else record["black_id"]
     if user_id != correct_player:
+        db().rollback()
         return None, "It is not your turn."
     try:
         move = chess.Move.from_uci(uci)
     except ValueError:
+        db().rollback()
         return None, "That move is not valid."
     if move not in board.legal_moves:
+        db().rollback()
         return None, "That move is not legal."
     san = board.san(move)
     board.push(move)
@@ -603,8 +624,10 @@ def rematch(game_id):
     now = utcnow()
     game = db().execute(
         "INSERT INTO games(white_id,black_id,current_fen,created_at,updated_at) VALUES(?,?,?,?,?)",
-        (user["id"], bot_id(), chess.STARTING_FEN, now, now),
+        (record["white_id"], record["black_id"], chess.STARTING_FEN, now, now),
     )
+    if record["white_id"] == bot_id():
+        play_bot_turn(game.lastrowid)
     db().commit()
     return redirect(url_for("game", game_id=game.lastrowid))
 

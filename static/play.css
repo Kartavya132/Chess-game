@@ -1,0 +1,12 @@
+.promotion-dialog[hidden]{display:none}
+.board-square.legal-square:has(.piece){outline:4px solid #d4e564;outline-offset:-4px}
+.board-square:focus-visible{outline:4px solid #f9e85d;outline-offset:-4px;z-index:1}
+.board-square .piece{pointer-events:none}
+.board-square .coordinate{position:absolute;bottom:3px;right:5px;font:700 .68rem 'DM Sans',sans-serif;opacity:.65;pointer-events:none}
+.square-light .coordinate{color:#436651}.square-dark .coordinate{color:#f6f1e5}
+.challenge-waiting{padding:15px 23px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+.challenge-waiting:last-child{border-bottom:0}.challenge-waiting small{color:var(--muted)}
+.notice-line{color:var(--muted);font-size:.85rem;padding:0 23px 16px;margin:0}
+.game-controls [hidden]{display:none}.game-controls #claim-draw-form{text-align:center;margin-top:8px}
+.lobby-actions form{display:flex;gap:8px}.lobby-actions{flex-wrap:wrap}
+@media(max-width:780px){.lobby-actions{display:flex}.lobby-actions form{width:100%;display:grid;grid-template-columns:1fr 1fr}.lobby-actions>a{width:100%}}

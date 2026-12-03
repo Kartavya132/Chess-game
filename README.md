@@ -2,7 +2,7 @@
 
 A security-focused starter for a real-time online chess club. Players create accounts, choose instant **Quick play** against KnightlyBot or challenge a person, and play server-validated games. SQLite stores users, games, and full move histories; Flask-SocketIO broadcasts board changes to both players.
 
-Quick play opens a board immediately. KnightlyBot prioritises checking and capturing moves, so there is no need to wait for another player. Games finish automatically on normal chess end conditions; players can also resign, and bot games offer a one-click rematch.
+Choose White or Black for an instant bot game. For a player match, search for their username and send a challenge; they accept from the lobby, and the game appears in both players' game lists. The board shows legal destinations and supports promotion, castling, en passant, checkmate, stalemate, automatic and claimable draws, resigning, and bot rematches.
 
 ## Run locally
 
