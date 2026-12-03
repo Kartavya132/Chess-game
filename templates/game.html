@@ -1,4 +1,27 @@
 {% extends 'base.html' %}
-{% block title %}Game vs. {{ game.black_name if game.white_id == current_user.id else game.white_name }} · Knightly{% endblock %}
+{% block title %}Play chess · Knightly{% endblock %}
 {% block content %}
-<section class="game-layout"><div class="board-area"><div class="opponent-bar"><span class="avatar">{{ (game.black_name if game.white_id == current_user.id else game.white_name)[0]|upper }}</span><b id="opponent-name">{{ game.black_name if game.white_id == current_user.id else game.white_name }}</b><span class="color-label">{{ 'White' if game.black_id == current_user.id else 'Black' }}</span></div><div id="chessboard" class="chessboard" aria-label="Chess board"></div><div class="opponent-bar you"><span class="avatar">{{ current_user.username[0]|upper }}</span><b>{{ current_user.username }}</b><span class="color-label">{{ 'White' if game.white_id == current_user.id else 'Black' }}</span></div></div><aside class="game-sidebar"><div class="game-head"><p class="eyebrow">{{ 'QUICK GAME' if is_bot_game else 'LIVE GAME' }}</p><h1 id="game-status">Your move</h1><p id="turn-note">Choose a piece, then its destination.</p></div><div id="move-list" class="move-list"></div><div class="game-actions">{% if game.status == 'active' %}<form method="post" action="{{ url_for('resign', game_id=game.id) }}" onsubmit="return confirm('Resign this game?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button ghost wide">Resign game</button></form>{% elif is_bot_game %}<form method="post" action="{{ url_for('rematch', game_id=game.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button primary wide">Play again</button></form>{% endif %}</div><div class="game-foot"><a href="{{ url_for('dashboard') }}">Back to lobby</a><span id="connection">&#9679; Ready</span></div></aside></section><script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script><script>window.KNIGHTLY_GAME = {{ {'id': game.id, 'myId': current_user.id, 'whiteId': game.white_id, 'blackId': game.black_id, 'whiteName': game.white_name, 'blackName': game.black_name, 'isBotGame': is_bot_game, 'state': game_state}|tojson }};</script><script src="{{ url_for('static', filename='game.js') }}"></script>{% endblock %}
+<section class="play-shell">
+  <div class="play-board-wrap">
+    <div class="player-strip"><span class="avatar">{{ (game.black_name if game.white_id == current_user.id else game.white_name)[0]|upper }}</span><strong>{{ game.black_name if game.white_id == current_user.id else game.white_name }}</strong><span class="piece-color">{{ 'White' if game.black_id == current_user.id else 'Black' }}</span></div>
+    <div id="chessboard" class="minimal-board" aria-label="Interactive chess board"></div>
+    <div class="player-strip self"><span class="avatar">{{ current_user.username[0]|upper }}</span><strong>{{ current_user.username }}</strong><span class="piece-color">{{ 'White' if game.white_id == current_user.id else 'Black' }}</span></div>
+  </div>
+  <aside class="play-panel">
+    <div class="play-panel-head"><p class="eyebrow">{{ 'PLAY VS BOT' if is_bot_game else 'PLAYER MATCH' }}</p><h1 id="game-status">Your move</h1><p id="turn-note">Choose a piece to see its legal moves.</p></div>
+    <div id="move-list" class="clean-move-list" aria-label="Move history"></div>
+    <div class="game-controls">
+      {% if game.status == 'active' %}
+        <form method="post" action="{{ url_for('resign', game_id=game.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button ghost wide">Resign</button></form>
+        <form id="claim-draw-form" method="post" action="{{ url_for('claim_draw', game_id=game.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button id="claim-draw" class="text-action" type="submit" disabled>Claim draw</button></form>
+      {% elif is_bot_game %}
+        <form method="post" action="{{ url_for('rematch', game_id=game.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button primary wide">Play again</button></form>
+      {% endif %}
+    </div>
+    <div class="play-panel-foot"><a href="{{ url_for('dashboard') }}">Lobby</a><span id="connection" class="connection-state">Ready</span></div>
+  </aside>
+</section>
+<div id="promotion-dialog" class="promotion-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="promotion-title"><div class="promotion-card"><p class="eyebrow">PAWN PROMOTION</p><h2 id="promotion-title">Choose a piece</h2><div class="promotion-choices"><button data-piece="q" aria-label="Promote to queen">&#9813;</button><button data-piece="r" aria-label="Promote to rook">&#9814;</button><button data-piece="b" aria-label="Promote to bishop">&#9815;</button><button data-piece="n" aria-label="Promote to knight">&#9816;</button></div><button id="cancel-promotion" class="text-action">Cancel</button></div></div>
+<script>window.KNIGHTLY_GAME = {{ {'id': game.id, 'myId': current_user.id, 'whiteId': game.white_id, 'blackId': game.black_id, 'whiteName': game.white_name, 'blackName': game.black_name, 'isBotGame': is_bot_game, 'csrf': csrf_token, 'state': game_state}|tojson }};</script>
+<script src="{{ url_for('static', filename='game.js') }}"></script>
+{% endblock %}

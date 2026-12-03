@@ -15,6 +15,7 @@ from flask import (
     abort,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -119,7 +120,7 @@ def protect_request():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
     if request.method == "POST":
-        submitted = request.form.get("csrf_token", "")
+        submitted = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
         if not submitted or not secrets.compare_digest(
             submitted, session["csrf_token"]
         ):
@@ -205,14 +206,23 @@ def bot_id():
     return db().execute("SELECT id FROM users WHERE username='KnightlyBot'").fetchone()[0]
 
 
+def board_for_game(game_id):
+    """Rebuild from recorded moves so repetition and draw rules retain history."""
+    board = chess.Board()
+    moves = db().execute("SELECT uci FROM moves WHERE game_id=? ORDER BY ply", (game_id,)).fetchall()
+    for recorded_move in moves:
+        board.push_uci(recorded_move["uci"])
+    return board
+
+
 def game_result(board):
     if board.is_checkmate():
         return "finished", "1-0" if board.turn == chess.BLACK else "0-1"
     if (
         board.is_stalemate()
         or board.is_insufficient_material()
-        or board.can_claim_fifty_moves()
-        or board.is_repetition(3)
+        or board.is_seventyfive_moves()
+        or board.is_fivefold_repetition()
     ):
         return "finished", "1/2-1/2"
     return "active", None
@@ -247,7 +257,7 @@ def play_bot_turn(game_id):
     game = db().execute("SELECT * FROM games WHERE id=?", (game_id,)).fetchone()
     if not game or game["status"] != "active":
         return
-    board = chess.Board(game["current_fen"])
+    board = board_for_game(game_id)
     active_player = game["white_id"] if board.turn == chess.WHITE else game["black_id"]
     if active_player != bot_id():
         return
@@ -259,6 +269,7 @@ def play_bot_turn(game_id):
 
 def serialise_game(game_id):
     game = db().execute("SELECT * FROM games WHERE id=?", (game_id,)).fetchone()
+    board = board_for_game(game_id)
     moves = (
         db()
         .execute(
@@ -270,6 +281,9 @@ def serialise_game(game_id):
         "fen": game["current_fen"],
         "status": game["status"],
         "result": game["result"],
+        "turn": "white" if board.turn == chess.WHITE else "black",
+        "in_check": board.is_check(),
+        "can_claim_draw": game["status"] == "active" and board.can_claim_draw(),
         "moves": [dict(move) for move in moves],
     }
 
@@ -479,6 +493,68 @@ def game(game_id):
     return render_template("game.html", game=record, game_state=serialise_game(game_id), is_bot_game=is_bot_game)
 
 
+@app.get("/api/game/<int:game_id>")
+@login_required
+def game_state_api(game_id):
+    if not game_for_user(game_id, current_user()["id"]):
+        abort(404)
+    return jsonify(serialise_game(game_id))
+
+
+@app.get("/api/game/<int:game_id>/legal")
+@login_required
+def legal_moves_api(game_id):
+    user = current_user()
+    record = game_for_user(game_id, user["id"])
+    origin = request.args.get("from", "")
+    if not record or len(origin) != 2:
+        abort(404)
+    board = board_for_game(game_id)
+    active_player = record["white_id"] if board.turn == chess.WHITE else record["black_id"]
+    if record["status"] != "active" or active_player != user["id"]:
+        return jsonify({"moves": []})
+    try:
+        origin_square = chess.parse_square(origin)
+    except ValueError:
+        return jsonify({"moves": []})
+    moves = [move.uci() for move in board.legal_moves if move.from_square == origin_square]
+    return jsonify({"moves": moves})
+
+
+def submit_move(game_id, user_id, uci):
+    record = game_for_user(game_id, user_id)
+    if not record or record["status"] != "active":
+        return None, "This game is no longer active."
+    board = board_for_game(game_id)
+    correct_player = record["white_id"] if board.turn == chess.WHITE else record["black_id"]
+    if user_id != correct_player:
+        return None, "It is not your turn."
+    try:
+        move = chess.Move.from_uci(uci)
+    except ValueError:
+        return None, "That move is not valid."
+    if move not in board.legal_moves:
+        return None, "That move is not legal."
+    san = board.san(move)
+    board.push(move)
+    status = store_move(game_id, board, san, uci)
+    if status == "active":
+        play_bot_turn(game_id)
+    db().commit()
+    return serialise_game(game_id), None
+
+
+@app.post("/api/game/<int:game_id>/move")
+@login_required
+def game_move_api(game_id):
+    payload = request.get_json(silent=True) or {}
+    state, error = submit_move(game_id, current_user()["id"], str(payload.get("uci", "")))
+    if error:
+        return jsonify({"error": error}), 422
+    socketio.emit("game_state", state, to=f"game-{game_id}")
+    return jsonify(state)
+
+
 @app.post("/game/<int:game_id>/resign")
 @login_required
 def resign(game_id):
@@ -494,6 +570,26 @@ def resign(game_id):
     db().commit()
     socketio.emit("game_state", serialise_game(game_id), to=f"game-{game_id}")
     flash("Game resigned. The result has been saved.", "success")
+    return redirect(url_for("game", game_id=game_id))
+
+
+@app.post("/game/<int:game_id>/claim-draw")
+@login_required
+def claim_draw(game_id):
+    record = game_for_user(game_id, current_user()["id"])
+    if not record or record["status"] != "active":
+        abort(404)
+    board = board_for_game(game_id)
+    if not board.can_claim_draw():
+        flash("A draw cannot be claimed from this position.", "warning")
+        return redirect(url_for("game", game_id=game_id))
+    db().execute(
+        "UPDATE games SET status='finished',result='1/2-1/2',updated_at=? WHERE id=?",
+        (utcnow(), game_id),
+    )
+    db().commit()
+    socketio.emit("game_state", serialise_game(game_id), to=f"game-{game_id}")
+    flash("Draw claimed. The game has been saved.", "success")
     return redirect(url_for("game", game_id=game_id))
 
 
@@ -538,31 +634,11 @@ def make_move(data):
         uci = str(data.get("uci", ""))
     except (TypeError, ValueError):
         return
-    record = game_for_user(game_id, user["id"])
-    if not record or record["status"] != "active":
+    state, error = submit_move(game_id, user["id"], uci)
+    if error:
+        emit("move_error", {"message": error})
         return
-    board = chess.Board(record["current_fen"])
-    correct_player = (
-        record["white_id"] if board.turn == chess.WHITE else record["black_id"]
-    )
-    if user["id"] != correct_player:
-        emit("move_error", {"message": "It is not your turn."})
-        return
-    try:
-        move = chess.Move.from_uci(uci)
-    except ValueError:
-        emit("move_error", {"message": "That move is not valid."})
-        return
-    if move not in board.legal_moves:
-        emit("move_error", {"message": "That move is not legal."})
-        return
-    san = board.san(move)
-    board.push(move)
-    status = store_move(game_id, board, san, uci)
-    if status == "active":
-        play_bot_turn(game_id)
-    db().commit()
-    socketio.emit("game_state", serialise_game(game_id), to=f"game-{game_id}")
+    socketio.emit("game_state", state, to=f"game-{game_id}")
 
 
 if __name__ == "__main__":
