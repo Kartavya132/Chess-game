@@ -29,6 +29,10 @@ class ChessGameTests(unittest.TestCase):
 
     def test_bot_games_start_and_reply_for_both_colors(self):
         self.register(self.white, "BotTester")
+        dashboard = self.white.get("/dashboard")
+        self.assertIn(b'Start as White', dashboard.data)
+        self.assertIn(b'Start as Black', dashboard.data)
+        self.assertIn(b'Find a player', dashboard.data)
         token = self.csrf(self.white)
         start = self.white.post("/quick-play", data={"csrf_token": token, "color": "white"})
         self.assertEqual(start.status_code, 302)

@@ -79,6 +79,13 @@
 
   function renderMoves() {
     moveList.replaceChildren();
+    if (!state.moves.length) {
+      const empty = document.createElement('p');
+      empty.className = 'moves-empty';
+      empty.textContent = 'Moves will appear here as you play.';
+      moveList.appendChild(empty);
+      return;
+    }
     for (let index = 0; index < state.moves.length; index += 2) {
       const row = document.createElement('div'); row.className = 'move-row';
       row.innerHTML = `<span>${Math.floor(index / 2) + 1}.</span><b>${state.moves[index]?.san || ''}</b><b>${state.moves[index + 1]?.san || ''}</b>`;
