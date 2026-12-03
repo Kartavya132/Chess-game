@@ -1,6 +1,7 @@
 (() => {
-  const game = window.KNIGHTLY_GAME;
   const boardElement = document.getElementById('chessboard');
+  if (!boardElement) return;
+  const game = JSON.parse(boardElement.dataset.game);
   const moveList = document.getElementById('move-list');
   const status = document.getElementById('game-status');
   const turnNote = document.getElementById('turn-note');

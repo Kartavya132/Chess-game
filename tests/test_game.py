@@ -1,5 +1,7 @@
 """Small HTTP integration checks for the two playable match paths."""
 import os
+import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,7 +33,17 @@ class ChessGameTests(unittest.TestCase):
         start = self.white.post("/quick-play", data={"csrf_token": token, "color": "white"})
         self.assertEqual(start.status_code, 302)
         game_url = start.headers["Location"]
-        self.assertIn(b'Interactive chess board', self.white.get(game_url).data)
+        page = self.white.get(game_url)
+        self.assertIn(b'Interactive chess board', page.data)
+        self.assertEqual(page.data.count(b'class="board-square '), 64)
+        self.assertEqual(page.data.count(b'class="piece"'), 32)
+        self.assertIn(b'data-square="e2"', page.data)
+        self.assertIn(b'class="piece"', page.data)
+        self.assertNotIn(b'window.KNIGHTLY_GAME', page.data)
+        self.assertIn("script-src 'self'", page.headers["Content-Security-Policy"])
+        embedded = re.search(rb"data-game='([^']+)'", page.data)
+        self.assertIsNotNone(embedded)
+        self.assertEqual(json.loads(embedded.group(1))["id"], int(start.headers["Location"].split("/")[-1]))
         game_id = game_url.split("/")[-1]
         legal = self.white.get(f"/api/game/{game_id}/legal?from=e2").json["moves"]
         self.assertIn("e2e4", legal)

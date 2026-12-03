@@ -4,7 +4,9 @@
 <section class="play-shell">
   <div class="play-board-wrap">
     <div class="player-strip"><span class="avatar">{{ (game.black_name if game.white_id == current_user.id else game.white_name)[0]|upper }}</span><strong>{{ game.black_name if game.white_id == current_user.id else game.white_name }}</strong><span class="piece-color">{{ 'White' if game.black_id == current_user.id else 'Black' }}</span></div>
-    <div id="chessboard" class="minimal-board" aria-label="Interactive chess board"></div>
+    <div id="chessboard" class="minimal-board" aria-label="Interactive chess board" data-game='{{ {'id': game.id, 'myId': current_user.id, 'whiteId': game.white_id, 'blackId': game.black_id, 'whiteName': game.white_name, 'blackName': game.black_name, 'isBotGame': is_bot_game, 'csrf': csrf_token, 'state': game_state}|tojson }}'>
+      {% for cell in board_cells %}<button type="button" class="board-square {{ 'square-light' if cell.light else 'square-dark' }} {{ cell.piece_color }}-piece" data-square="{{ cell.square }}" aria-label="{{ cell.label }}">{% if cell.glyph %}<span class="piece">{{ cell.glyph }}</span>{% endif %}</button>{% endfor %}
+    </div>
     <div class="player-strip self"><span class="avatar">{{ current_user.username[0]|upper }}</span><strong>{{ current_user.username }}</strong><span class="piece-color">{{ 'White' if game.white_id == current_user.id else 'Black' }}</span></div>
   </div>
   <aside class="play-panel">
@@ -21,6 +23,5 @@
   </aside>
 </section>
 <div id="promotion-dialog" class="promotion-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="promotion-title"><div class="promotion-card"><p class="eyebrow">PAWN PROMOTION</p><h2 id="promotion-title">Choose a piece</h2><div class="promotion-choices"><button data-piece="q" aria-label="Promote to queen">&#9813;</button><button data-piece="r" aria-label="Promote to rook">&#9814;</button><button data-piece="b" aria-label="Promote to bishop">&#9815;</button><button data-piece="n" aria-label="Promote to knight">&#9816;</button></div><button id="cancel-promotion" class="text-action">Cancel</button></div></div>
-<script>window.KNIGHTLY_GAME = {{ {'id': game.id, 'myId': current_user.id, 'whiteId': game.white_id, 'blackId': game.black_id, 'whiteName': game.white_name, 'blackName': game.black_name, 'isBotGame': is_bot_game, 'csrf': csrf_token, 'state': game_state}|tojson }};</script>
 <script src="{{ url_for('static', filename='game.js') }}"></script>
 {% endblock %}

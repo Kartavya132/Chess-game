@@ -243,14 +243,37 @@ def store_move(game_id, board, san, uci):
 
 
 def choose_bot_move(board):
-    legal_moves = list(board.legal_moves)
-    forcing, captures = [], []
-    for move in legal_moves:
-        if board.gives_check(move):
-            forcing.append(move)
-        elif board.is_capture(move):
-            captures.append(move)
-    return choice(forcing or captures or legal_moves)
+    """Look one reply ahead so the bot avoids obvious hanging pieces."""
+    bot_color = board.turn
+    values = {chess.PAWN: 100, chess.KNIGHT: 320, chess.BISHOP: 330,
+              chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0}
+
+    def evaluate():
+        if board.is_checkmate():
+            return -100000 if board.turn == bot_color else 100000
+        score = 0
+        for piece_type, value in values.items():
+            score += value * (len(board.pieces(piece_type, bot_color)) - len(board.pieces(piece_type, not bot_color)))
+        return score
+
+    best_score = -float("inf")
+    best_moves = []
+    for move in list(board.legal_moves):
+        board.push(move)
+        if board.is_game_over():
+            score = evaluate()
+        else:
+            score = float("inf")
+            for reply in list(board.legal_moves):
+                board.push(reply)
+                score = min(score, evaluate())
+                board.pop()
+        board.pop()
+        if score > best_score:
+            best_score, best_moves = score, [move]
+        elif score == best_score:
+            best_moves.append(move)
+    return choice(best_moves)
 
 
 def play_bot_turn(game_id):
@@ -286,6 +309,26 @@ def serialise_game(game_id):
         "can_claim_draw": game["status"] == "active" and board.can_claim_draw(),
         "moves": [dict(move) for move in moves],
     }
+
+
+def board_cells_for_game(record, user_id):
+    board = board_for_game(record["id"])
+    white_at_bottom = user_id == record["white_id"]
+    ranks = range(7, -1, -1) if white_at_bottom else range(8)
+    files = range(8) if white_at_bottom else range(7, -1, -1)
+    cells = []
+    for rank in ranks:
+        for file in files:
+            square = chess.square(file, rank)
+            piece = board.piece_at(square)
+            cells.append({
+                "square": chess.square_name(square),
+                "light": (file + rank) % 2 == 1,
+                "glyph": piece.unicode_symbol() if piece else "",
+                "piece_color": "white" if piece and piece.color else "black" if piece else "",
+                "label": f"{chess.square_name(square)} {chess.COLOR_NAMES[piece.color]} {chess.piece_name(piece.piece_type)}" if piece else f"{chess.square_name(square)} empty",
+            })
+    return cells
 
 
 @app.route("/")
@@ -506,7 +549,10 @@ def game(game_id):
     if not record:
         abort(404)
     is_bot_game = bot_id() in (record["white_id"], record["black_id"])
-    return render_template("game.html", game=record, game_state=serialise_game(game_id), is_bot_game=is_bot_game)
+    return render_template(
+        "game.html", game=record, game_state=serialise_game(game_id),
+        board_cells=board_cells_for_game(record, current_user()["id"]), is_bot_game=is_bot_game,
+    )
 
 
 @app.get("/api/game/<int:game_id>")
