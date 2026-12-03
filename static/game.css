@@ -1,0 +1,1 @@
+.lobby-actions{display:flex;gap:10px;align-items:center}.lobby-actions form{margin:0}.game-actions{padding:14px 18px;border-top:1px solid var(--line)}.game-actions form{margin:0}.square:disabled{cursor:wait;opacity:.92}@media(max-width:780px){.lobby-actions{width:100%;display:grid;grid-template-columns:1fr 1fr}.lobby-actions .button{width:100%}}
