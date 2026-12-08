@@ -2,7 +2,7 @@ import os
 import re
 import secrets
 import sqlite3
-from random import choice
+from random import choice, uniform
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -88,6 +88,7 @@ def init_db():
         status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','finished')),
         current_fen TEXT NOT NULL,
         result TEXT,
+        bot_move_due_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     );
@@ -103,6 +104,8 @@ def init_db():
     );
     """
     db().executescript(schema)
+    if "bot_move_due_at" not in {column["name"] for column in db().execute("PRAGMA table_info(games)")}:
+        db().execute("ALTER TABLE games ADD COLUMN bot_move_due_at TEXT")
     # A non-loginable local opponent lets every new player start immediately.
     db().execute(
         "INSERT OR IGNORE INTO users(username, password_hash, rating, created_at) VALUES (?, ?, ?, ?)",
@@ -288,6 +291,29 @@ def play_bot_turn(game_id):
     san = board.san(move)
     board.push(move)
     store_move(game_id, board, san, move.uci())
+
+
+def schedule_bot_turn(game_id):
+    due = datetime.now(timezone.utc) + timedelta(seconds=uniform(1.2, 2.6))
+    db().execute(
+        "UPDATE games SET bot_move_due_at=? WHERE id=? AND status='active'",
+        (due.isoformat(timespec="milliseconds"), game_id),
+    )
+
+
+def advance_due_bot_turn(game_id):
+    game = db().execute("SELECT bot_move_due_at FROM games WHERE id=?", (game_id,)).fetchone()
+    if not game or not game["bot_move_due_at"] or game["bot_move_due_at"] > datetime.now(timezone.utc).isoformat(timespec="milliseconds"):
+        return
+    db().execute("BEGIN IMMEDIATE")
+    game = db().execute("SELECT status, bot_move_due_at FROM games WHERE id=?", (game_id,)).fetchone()
+    if game and game["status"] == "active" and game["bot_move_due_at"] and game["bot_move_due_at"] <= datetime.now(timezone.utc).isoformat(timespec="milliseconds"):
+        play_bot_turn(game_id)
+        db().execute("UPDATE games SET bot_move_due_at=NULL WHERE id=?", (game_id,))
+        db().commit()
+        socketio.emit("game_state", serialise_game(game_id), to=f"game-{game_id}")
+    else:
+        db().rollback()
 
 
 def serialise_game(game_id):
@@ -498,7 +524,7 @@ def quick_play():
         (white_id, black_id, chess.STARTING_FEN, now, now),
     )
     if color == "black":
-        play_bot_turn(game.lastrowid)
+        schedule_bot_turn(game.lastrowid)
     db().commit()
     return redirect(url_for("game", game_id=game.lastrowid))
 
@@ -548,6 +574,8 @@ def game(game_id):
     record = game_for_user(game_id, current_user()["id"])
     if not record:
         abort(404)
+    advance_due_bot_turn(game_id)
+    record = game_for_user(game_id, current_user()["id"])
     is_bot_game = bot_id() in (record["white_id"], record["black_id"])
     return render_template(
         "game.html", game=record, game_state=serialise_game(game_id),
@@ -560,6 +588,7 @@ def game(game_id):
 def game_state_api(game_id):
     if not game_for_user(game_id, current_user()["id"]):
         abort(404)
+    advance_due_bot_turn(game_id)
     return jsonify(serialise_game(game_id))
 
 
@@ -605,8 +634,8 @@ def submit_move(game_id, user_id, uci):
     san = board.san(move)
     board.push(move)
     status = store_move(game_id, board, san, uci)
-    if status == "active":
-        play_bot_turn(game_id)
+    if status == "active" and bot_id() in (record["white_id"], record["black_id"]):
+        schedule_bot_turn(game_id)
     db().commit()
     return serialise_game(game_id), None
 
@@ -673,7 +702,7 @@ def rematch(game_id):
         (record["white_id"], record["black_id"], chess.STARTING_FEN, now, now),
     )
     if record["white_id"] == bot_id():
-        play_bot_turn(game.lastrowid)
+        schedule_bot_turn(game.lastrowid)
     db().commit()
     return redirect(url_for("game", game_id=game.lastrowid))
 

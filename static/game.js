@@ -105,7 +105,7 @@
     }
     const mine = state.turn === myColor;
     if (mine) showMessage(state.in_check ? 'Your king is in check' : 'Your move', state.in_check ? 'Play a legal move to get out of check.' : 'Choose a piece to see its legal moves.');
-    else showMessage(game.isBotGame ? 'KnightlyBot is moving' : 'Opponent’s move', game.isBotGame ? 'The board will update immediately.' : 'This game refreshes automatically.');
+    else showMessage(game.isBotGame ? 'KnightlyBot is thinking' : 'Opponent’s move', game.isBotGame ? 'A reply is coming shortly.' : 'This game refreshes automatically.');
   }
 
   function render() { renderBoard(); renderMoves(); renderStatus(); }
@@ -166,5 +166,5 @@
   }));
   document.getElementById('cancel-promotion').addEventListener('click', () => { dialog.hidden = true; promotionDestination = null; });
   render();
-  window.setInterval(refreshGame, 1600);
+  window.setInterval(refreshGame, 800);
 })();

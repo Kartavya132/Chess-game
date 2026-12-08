@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 TEMP_DATABASE = tempfile.TemporaryDirectory()
@@ -26,6 +27,11 @@ class ChessGameTests(unittest.TestCase):
     def register(self, client, name):
         response = client.post("/register", data={"csrf_token": self.csrf(client), "username": name, "password": "StrongPass123"})
         self.assertEqual(response.status_code, 302)
+
+    def make_bot_due(self, game_id):
+        with app.app_context():
+            db().execute("UPDATE games SET bot_move_due_at=? WHERE id=?", ("2000-01-01T00:00:00.000+00:00", game_id))
+            db().commit()
 
     def test_bot_games_start_and_reply_for_both_colors(self):
         self.register(self.white, "BotTester")
@@ -53,13 +59,29 @@ class ChessGameTests(unittest.TestCase):
         self.assertIn("e2e4", legal)
         moved = self.white.post(f"/api/game/{game_id}/move", json={"uci": "e2e4"}, headers={"X-CSRF-Token": token})
         self.assertEqual(moved.status_code, 200)
-        self.assertEqual(len(moved.json["moves"]), 2)
-        self.assertEqual(moved.json["turn"], "white")
+        self.assertEqual(len(moved.json["moves"]), 1)
+        self.assertEqual(moved.json["turn"], "black")
+        with app.app_context():
+            due = db().execute("SELECT bot_move_due_at FROM games WHERE id=?", (game_id,)).fetchone()[0]
+        remaining = (datetime.fromisoformat(due) - datetime.now(timezone.utc)).total_seconds()
+        self.assertGreater(remaining, 0.8)
+        self.assertLess(remaining, 2.7)
+        self.assertEqual(len(self.white.get(f"/api/game/{game_id}").json["moves"]), 1)
+        self.make_bot_due(game_id)
+        bot_reply = self.white.get(f"/api/game/{game_id}").json
+        self.assertEqual(len(bot_reply["moves"]), 2)
+        self.assertEqual(bot_reply["turn"], "white")
+        with app.app_context():
+            self.assertIsNone(db().execute("SELECT bot_move_due_at FROM games WHERE id=?", (game_id,)).fetchone()[0])
         invalid = self.white.post(f"/api/game/{game_id}/move", json={"uci": "e2e5"}, headers={"X-CSRF-Token": token})
         self.assertEqual(invalid.status_code, 422)
 
         other = self.white.post("/quick-play", data={"csrf_token": token, "color": "black"})
         other_id = other.headers["Location"].split("/")[-1]
+        other_state = self.white.get(f"/api/game/{other_id}").json
+        self.assertEqual(other_state["turn"], "white")
+        self.assertEqual(len(other_state["moves"]), 0)
+        self.make_bot_due(other_id)
         other_state = self.white.get(f"/api/game/{other_id}").json
         self.assertEqual(other_state["turn"], "black")
         self.assertEqual(len(other_state["moves"]), 1)
@@ -68,6 +90,10 @@ class ChessGameTests(unittest.TestCase):
         rematch = self.white.post(f"/game/{other_id}/rematch", data={"csrf_token": token})
         self.assertEqual(rematch.status_code, 302)
         rematch_id = rematch.headers["Location"].split("/")[-1]
+        rematch_state = self.white.get(f"/api/game/{rematch_id}").json
+        self.assertEqual(rematch_state["turn"], "white")
+        self.assertEqual(len(rematch_state["moves"]), 0)
+        self.make_bot_due(rematch_id)
         rematch_state = self.white.get(f"/api/game/{rematch_id}").json
         self.assertEqual(rematch_state["turn"], "black")
         self.assertEqual(len(rematch_state["moves"]), 1)
